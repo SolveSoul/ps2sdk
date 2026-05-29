@@ -32,6 +32,8 @@
 #define PS2CAM_RPC_SETLEDMODE		49
 
 #define PS2CAM_RPC_SETDEVCONFIG		50
+/** PS2CamExtractFrame */
+#define PS2CAM_RPC_EXTRACTFRAME		51
 
 /* led modes */
 #define PS2CAM_LED_MODE_OFF			0

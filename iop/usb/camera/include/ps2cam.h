@@ -35,6 +35,10 @@
 #define PS2CAM_RPC_SETLEDMODE		49
 
 #define PS2CAM_RPC_SETDEVCONFIG		50
+/** PS2CamExtractFrame */
+#define PS2CAM_RPC_EXTRACTFRAME		51
+
+#define PS2CAM_FRAME_MAX_SIZE			(64 * 1024)
 
 /* camera vendor(s) */
 /** Sony */
@@ -280,6 +284,9 @@ extern void camStopStream(CAMERA_DEVICE *dev);
 
 // PS2Cam rpc/export funtions
 extern int PS2CamReadPacket(int device_id);
+extern int PS2CamAssembleFrame(int handle, char *buffer, int bufsize);
+extern void PS2CamCaptureThread(void *arg);
+extern int PS2CamExtractFrame(int handle, void *ee_buffer, int bufsize);
 extern int PS2CamGetDeviceStatus(int device_id);
 extern int PS2CamSetDeviceBandwidth(int device_id, char bandwidth);
 extern int PS2CamSetLEDMode(int device_id, int mode);

@@ -15,6 +15,7 @@ IOP_IMPORT_INCS += \
 	system/ioman \
 	system/loadcore \
 	system/sifcmd \
+	system/sifman \
 	system/stdio \
 	system/sysclib \
 	system/sysmem \

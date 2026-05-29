@@ -14,7 +14,9 @@
 #include <stdio.h>
 #include <sysclib.h>
 #include <tamtypes.h>
+#include <intrman.h>
 #include <thbase.h>
+#include <sifman.h>
 #include <sifcmd.h>
 #include <sifrpc.h>
 #include <loadcore.h>
@@ -55,8 +57,14 @@ sceUsbdLddOps					cam_driver = {NULL,
 
 
 char						campacket[896]		__attribute__((__aligned__(16)));
+char						camframe[2][PS2CAM_FRAME_MAX_SIZE]	__attribute__((__aligned__(64)));
 char						irx_initialized	= 0;
 int							ps2cam_sema=0;
+int							ps2cam_frame_sema=0;
+int							ps2cam_capture_thread=0;
+int							ps2cam_capture_handle=0;
+int							ps2cam_capture_ready=-1;
+int							ps2cam_capture_size[2];
 CAMERA_DEVICE				Camera[MAX_CAM_DEVICE];
 PS2CAM_DEVICE_HANDLE		CamHandle[MAX_CAM_DEVICE_HANDLE];
 
@@ -130,6 +138,7 @@ int PS2CamInitDriver(void)
 	sema.option = 0;
 	sema.attr	= 0;
 	ps2cam_sema = CreateSema(&sema);
+	ps2cam_frame_sema = CreateSema(&sema);
 
 
 	//connect to usb.irx
@@ -1302,6 +1311,226 @@ int PS2CamReadPacket(int handle)
 	return ret;
 }
 
+int PS2CamAssembleFrame(int handle, char *buffer, int bufsize)
+{
+	static int			capturing;
+	static int			pos;
+	static int			pic_size;
+
+	if(buffer == NULL || bufsize <= 0)
+		return CAM_ERROR_BADRANGE;
+
+	pos					= 0;
+	capturing			= 0;
+
+	while(1)
+	{
+		static EYETOY_FRAME_HEAD *head;
+		static int ret;
+
+		ret  = PS2CamReadPacket(handle);
+		if(ret < 0) return ret;
+
+		head = (EYETOY_FRAME_HEAD *)&campacket[0];
+
+		if(head->magic2==0xff && head->magic3==0xff && ret!=0)
+		{
+			if(head->type==0x50 && head->frame==0x00)
+			{
+				if(capturing == 1)
+				{
+					return 0;
+				}
+
+				if(ret > 16)
+				{
+					if((pos + ret - 16) > bufsize)
+						return CAM_ERROR_BADRANGE;
+
+					memcpy(&buffer[pos], &campacket[16], ret-16 );
+					pos += (ret-16);
+				}
+				capturing = 1;
+
+			}
+			else if(head->type==0x50 && head->frame==0x01)
+			{
+				// frame head with no data
+				// so do nothing
+
+			}
+			else if(head->type==0x51 && capturing==1)
+			{
+				pic_size = (int)(((head->Lo) + ((int)(head->Hi)<<8))<<3);
+
+				// PCSX2 currently reports zero here; accept the assembled length for that case.
+				if(pic_size == 0 && pos > 0)
+				{
+					pic_size = pos;
+				}
+
+				if(pos != pic_size)
+				{
+					return 0;
+				}
+
+				return pic_size;
+			}
+			else
+			{
+				if(capturing==1)
+				{
+					if((pos + ret) > bufsize)
+						return CAM_ERROR_BADRANGE;
+
+					memcpy(&buffer[pos], &campacket[0], ret );
+					pos += (ret);
+				}
+			}
+		}
+		else
+		{
+			if(capturing==1 && ret !=0)
+			{
+				if((pos + ret) > bufsize)
+					return CAM_ERROR_BADRANGE;
+
+				memcpy(&buffer[pos], &campacket[0], ret );
+				pos += (ret);
+			}
+		}
+	}
+}
+
+void PS2CamCaptureThread(void *arg)
+{
+	int handle;
+	int write_index;
+	int ret;
+
+	(void)arg;
+
+	while(1)
+	{
+		handle = ps2cam_capture_handle;
+		if(handle <= 0)
+		{
+			DelayThread(1000);
+			continue;
+		}
+
+		WaitSema(ps2cam_frame_sema);
+		write_index = (ps2cam_capture_ready == 0) ? 1 : 0;
+		SignalSema(ps2cam_frame_sema);
+
+		ret = PS2CamAssembleFrame(handle, &camframe[write_index][0], PS2CAM_FRAME_MAX_SIZE);
+		if(ret > 0)
+		{
+			WaitSema(ps2cam_frame_sema);
+			ps2cam_capture_size[write_index] = ret;
+			ps2cam_capture_ready = write_index;
+			SignalSema(ps2cam_frame_sema);
+		}
+		else if(ret < 0)
+		{
+			DelayThread(1000);
+		}
+	}
+}
+
+static int PS2CamStartCaptureThread(int handle)
+{
+	iop_thread_t param;
+	int th;
+
+	if(handle != ps2cam_capture_handle)
+	{
+		WaitSema(ps2cam_frame_sema);
+		ps2cam_capture_handle = handle;
+		ps2cam_capture_ready = -1;
+		ps2cam_capture_size[0] = 0;
+		ps2cam_capture_size[1] = 0;
+		SignalSema(ps2cam_frame_sema);
+	}
+
+	if(ps2cam_capture_thread > 0)
+		return 0;
+
+	param.attr       = TH_C;
+	param.thread     = PS2CamCaptureThread;
+	param.priority	 = 39;
+	param.stacksize  = 0x1000;
+	param.option     = 0;
+
+	th = CreateThread(&param);
+	if(th <= 0)
+		return CAM_ERROR_UNKNOWN;
+
+	ps2cam_capture_thread = th;
+	StartThread(th, NULL);
+
+	return 0;
+}
+
+int PS2CamExtractFrame(int handle, void *ee_buffer, int bufsize)
+{
+	SifDmaTransfer_t	dma;
+	int					dma_id;
+	int					intr_state;
+	int					ret;
+	int					ready;
+	int					frame_size;
+
+	if(ee_buffer == NULL || bufsize <= 0)
+		return CAM_ERROR_BADRANGE;
+
+	ret = PS2CamGetDeviceStatus(handle);
+	if(ret < 0)
+		return ret;
+	if(ret < CAM_STATUS_CONNECTEDREADY)
+		return CAM_ERROR_DEVNOTREADY;
+
+	ret = PS2CamStartCaptureThread(handle);
+	if(ret < 0)
+		return ret;
+
+	while(1)
+	{
+		WaitSema(ps2cam_frame_sema);
+		ready = ps2cam_capture_ready;
+		frame_size = (ready >= 0) ? ps2cam_capture_size[ready] : 0;
+
+		if(ready >= 0 && frame_size > 0)
+		{
+			if(frame_size > bufsize)
+			{
+				SignalSema(ps2cam_frame_sema);
+				return CAM_ERROR_BADRANGE;
+			}
+
+			dma.src		= &camframe[ready][0];
+			dma.dest	= ee_buffer;
+			dma.size	= frame_size;
+			dma.attr	= 0;
+
+			do
+			{
+				CpuSuspendIntr(&intr_state);
+				dma_id = sceSifSetDma(&dma, 1);
+				CpuResumeIntr(intr_state);
+			} while(dma_id == 0);
+
+			while(sceSifDmaStat(dma_id) >= 0);
+
+			SignalSema(ps2cam_frame_sema);
+			return frame_size;
+		}
+
+		SignalSema(ps2cam_frame_sema);
+		DelayThread(1000);
+	}
+}
+
 
 
 /** set the mode for the red led */
@@ -1497,6 +1726,10 @@ void *rpcCommandHandler(u32 command, void *buffer, int size)
 
 			//get mem address so i can access it from ee
 			buf[1] = (int )&campacket[0];
+
+		break;
+		case PS2CAM_RPC_EXTRACTFRAME:
+			ret = PS2CamExtractFrame(buf[0], (void *)buf[1], buf[2]);
 
 		break;
 
