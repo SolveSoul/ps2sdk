@@ -283,6 +283,105 @@ int PS2CamSetDeviceConfig(int handle, PS2CAM_DEVICE_CONFIG *cfg)
 
 int PS2CamExtractFrame(int handle, char *buffer, int bufsize)
 {
+	static int			capturing;
+	static int			pos;
+	static int			pic_size;
+
+	(void)bufsize;
+
+	pos					= 0;
+	capturing			= 0;
+
+
+
+	while(1)
+	{
+		static EYETOY_FRAME_HEAD *head;
+		static int ret;
+
+		ret  = PS2CamReadPacket(handle);
+
+	//	printf("packet =%d\n",ret);
+		//if read has a error return it
+		if(ret < 0) return ret;
+
+		head = (EYETOY_FRAME_HEAD *)&campacket[0];
+
+		if(head->magic2==0xff && head->magic3==0xff && ret!=0)
+		{
+			if(head->type==0x50 && head->frame==0x00)
+			{
+				// start of frame
+			//	printf("SOF(%d)\n",ret);
+				if(capturing == 1)
+				{
+					return 0;
+				}
+
+				memcpy(&buffer[pos], &campacket[16], ret-16 );
+				pos += (ret-16);
+				capturing = 1;
+
+			}
+			else if(head->type==0x50 && head->frame==0x01)
+			{
+				// frame head with no data
+				// so do nothing
+
+			}
+			else if(head->type==0x51 && capturing==1)
+			{
+				//end of frame
+			//	printf("EOF(%d)\n",ret);
+				pic_size = (int)(((head->Lo) + ((int)(head->Hi)<<8))<<3);
+
+
+				if(pos != pic_size)
+				{
+					return 0;
+				}
+				else
+				{
+					return pic_size;
+				}
+			}
+			else
+			{
+				//if it doesnt fit in those pos then it must be data
+				if(capturing==1)
+				{
+					memcpy(&buffer[pos], &campacket[0], ret );
+					pos += (ret);
+				}
+			}
+		}
+		else
+		{
+			// it must be data
+			if(capturing==1 && ret !=0)
+			{
+				memcpy(&buffer[pos], &campacket[0], ret );
+				pos += (ret);
+			}
+		}
+	}
+
+}
+
+int PS2CamStartFrameCapture(int handle)
+{
+	int *ret;
+
+	ret = (int *)&data[0];
+	ret[0] = handle;
+
+	sceSifCallRpc(&cdata, PS2CAM_RPC_STARTFRAMECAPTURE, 0, (void*)(&data[0]),4,(void*)(&data[0]),4,0,0);
+
+	return ret[0];
+}
+
+int PS2CamReadLatestFrame(int handle, char *buffer, int bufsize)
+{
 	int *ret;
 
 	ret = (int *)&data[0];
@@ -291,7 +390,7 @@ int PS2CamExtractFrame(int handle, char *buffer, int bufsize)
 	ret[1] = (int)buffer;
 	ret[2] = bufsize;
 
-	sceSifCallRpc(&cdata, PS2CAM_RPC_EXTRACTFRAME, 0, (void*)(&data[0]),4*3,(void*)(&data[0]),4,0,0);
+	sceSifCallRpc(&cdata, PS2CAM_RPC_READLATESTFRAME, 0, (void*)(&data[0]),4*3,(void*)(&data[0]),4,0,0);
 
 	if(ret[0] > 0)
 	{
@@ -301,5 +400,14 @@ int PS2CamExtractFrame(int handle, char *buffer, int bufsize)
 	return ret[0];
 }
 
+int PS2CamStopFrameCapture(int handle)
+{
+	int *ret;
 
+	ret = (int *)&data[0];
+	ret[0] = handle;
 
+	sceSifCallRpc(&cdata, PS2CAM_RPC_STOPFRAMECAPTURE, 0, (void*)(&data[0]),4,(void*)(&data[0]),4,0,0);
+
+	return ret[0];
+}

@@ -35,8 +35,12 @@
 #define PS2CAM_RPC_SETLEDMODE		49
 
 #define PS2CAM_RPC_SETDEVCONFIG		50
-/** PS2CamExtractFrame */
-#define PS2CAM_RPC_EXTRACTFRAME		51
+/** PS2CamStartFrameCapture */
+#define PS2CAM_RPC_STARTFRAMECAPTURE	51
+/** PS2CamReadLatestFrame */
+#define PS2CAM_RPC_READLATESTFRAME	52
+/** PS2CamStopFrameCapture */
+#define PS2CAM_RPC_STOPFRAMECAPTURE	53
 
 #define PS2CAM_FRAME_MAX_SIZE			(64 * 1024)
 
@@ -286,7 +290,12 @@ extern void camStopStream(CAMERA_DEVICE *dev);
 extern int PS2CamReadPacket(int device_id);
 extern int PS2CamAssembleFrame(int handle, char *buffer, int bufsize);
 extern void PS2CamCaptureThread(void *arg);
-extern int PS2CamExtractFrame(int handle, void *ee_buffer, int bufsize);
+/** Start an IOP-side capture loop for PS2CamReadLatestFrame. */
+extern int PS2CamStartFrameCapture(int handle);
+/** Copy the latest complete frame captured by the IOP loop. */
+extern int PS2CamReadLatestFrame(int handle, void *ee_buffer, int bufsize);
+/** Stop the IOP-side capture loop for this handle. */
+extern int PS2CamStopFrameCapture(int handle);
 extern int PS2CamGetDeviceStatus(int device_id);
 extern int PS2CamSetDeviceBandwidth(int device_id, char bandwidth);
 extern int PS2CamSetLEDMode(int device_id, int mode);

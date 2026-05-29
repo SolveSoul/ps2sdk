@@ -1077,6 +1077,16 @@ int PS2CamCloseDevice(int handle)
 	{
 		if(CamHandle[i].fd == handle)
 		{
+			if(handle == ps2cam_capture_handle)
+			{
+				WaitSema(ps2cam_frame_sema);
+				ps2cam_capture_handle = 0;
+				ps2cam_capture_ready = -1;
+				ps2cam_capture_size[0] = 0;
+				ps2cam_capture_size[1] = 0;
+				SignalSema(ps2cam_frame_sema);
+			}
+
 			CamHandle[i].status=0;
 			break;
 		}
@@ -1438,10 +1448,17 @@ void PS2CamCaptureThread(void *arg)
 	}
 }
 
-static int PS2CamStartCaptureThread(int handle)
+int PS2CamStartFrameCapture(int handle)
 {
 	iop_thread_t param;
 	int th;
+	int ret;
+
+	ret = PS2CamGetDeviceStatus(handle);
+	if(ret < 0)
+		return ret;
+	if(ret < CAM_STATUS_CONNECTEDREADY)
+		return CAM_ERROR_DEVNOTREADY;
 
 	if(handle != ps2cam_capture_handle)
 	{
@@ -1472,7 +1489,7 @@ static int PS2CamStartCaptureThread(int handle)
 	return 0;
 }
 
-int PS2CamExtractFrame(int handle, void *ee_buffer, int bufsize)
+int PS2CamReadLatestFrame(int handle, void *ee_buffer, int bufsize)
 {
 	SifDmaTransfer_t	dma;
 	int					dma_id;
@@ -1490,45 +1507,56 @@ int PS2CamExtractFrame(int handle, void *ee_buffer, int bufsize)
 	if(ret < CAM_STATUS_CONNECTEDREADY)
 		return CAM_ERROR_DEVNOTREADY;
 
-	ret = PS2CamStartCaptureThread(handle);
-	if(ret < 0)
-		return ret;
+	if(handle != ps2cam_capture_handle)
+		return CAM_ERROR_DEVNOTREADY;
 
-	while(1)
+	WaitSema(ps2cam_frame_sema);
+	ready = ps2cam_capture_ready;
+	frame_size = (ready >= 0) ? ps2cam_capture_size[ready] : 0;
+
+	if(ready >= 0 && frame_size > 0)
 	{
-		WaitSema(ps2cam_frame_sema);
-		ready = ps2cam_capture_ready;
-		frame_size = (ready >= 0) ? ps2cam_capture_size[ready] : 0;
-
-		if(ready >= 0 && frame_size > 0)
+		if(frame_size > bufsize)
 		{
-			if(frame_size > bufsize)
-			{
-				SignalSema(ps2cam_frame_sema);
-				return CAM_ERROR_BADRANGE;
-			}
-
-			dma.src		= &camframe[ready][0];
-			dma.dest	= ee_buffer;
-			dma.size	= frame_size;
-			dma.attr	= 0;
-
-			do
-			{
-				CpuSuspendIntr(&intr_state);
-				dma_id = sceSifSetDma(&dma, 1);
-				CpuResumeIntr(intr_state);
-			} while(dma_id == 0);
-
-			while(sceSifDmaStat(dma_id) >= 0);
-
 			SignalSema(ps2cam_frame_sema);
-			return frame_size;
+			return CAM_ERROR_BADRANGE;
 		}
 
+		dma.src		= &camframe[ready][0];
+		dma.dest	= ee_buffer;
+		dma.size	= frame_size;
+		dma.attr	= 0;
+
+		do
+		{
+			CpuSuspendIntr(&intr_state);
+			dma_id = sceSifSetDma(&dma, 1);
+			CpuResumeIntr(intr_state);
+		} while(dma_id == 0);
+
+		while(sceSifDmaStat(dma_id) >= 0);
+
 		SignalSema(ps2cam_frame_sema);
-		DelayThread(1000);
+		return frame_size;
 	}
+
+	SignalSema(ps2cam_frame_sema);
+	return 0;
+}
+
+int PS2CamStopFrameCapture(int handle)
+{
+	if(handle != ps2cam_capture_handle)
+		return CAM_ERROR_BADHANDLE;
+
+	WaitSema(ps2cam_frame_sema);
+	ps2cam_capture_handle = 0;
+	ps2cam_capture_ready = -1;
+	ps2cam_capture_size[0] = 0;
+	ps2cam_capture_size[1] = 0;
+	SignalSema(ps2cam_frame_sema);
+
+	return 0;
 }
 
 
@@ -1728,8 +1756,16 @@ void *rpcCommandHandler(u32 command, void *buffer, int size)
 			buf[1] = (int )&campacket[0];
 
 		break;
-		case PS2CAM_RPC_EXTRACTFRAME:
-			ret = PS2CamExtractFrame(buf[0], (void *)buf[1], buf[2]);
+		case PS2CAM_RPC_STARTFRAMECAPTURE:
+			ret = PS2CamStartFrameCapture(buf[0]);
+
+		break;
+		case PS2CAM_RPC_READLATESTFRAME:
+			ret = PS2CamReadLatestFrame(buf[0], (void *)buf[1], buf[2]);
+
+		break;
+		case PS2CAM_RPC_STOPFRAMECAPTURE:
+			ret = PS2CamStopFrameCapture(buf[0]);
 
 		break;
 

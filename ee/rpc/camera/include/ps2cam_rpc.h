@@ -32,8 +32,12 @@
 #define PS2CAM_RPC_SETLEDMODE		49
 
 #define PS2CAM_RPC_SETDEVCONFIG		50
-/** PS2CamExtractFrame */
-#define PS2CAM_RPC_EXTRACTFRAME		51
+/** PS2CamStartFrameCapture */
+#define PS2CAM_RPC_STARTFRAMECAPTURE	51
+/** PS2CamReadLatestFrame */
+#define PS2CAM_RPC_READLATESTFRAME	52
+/** PS2CamStopFrameCapture */
+#define PS2CAM_RPC_STOPFRAMECAPTURE	53
 
 /* led modes */
 #define PS2CAM_LED_MODE_OFF			0
@@ -161,6 +165,16 @@ extern int PS2CamSetLEDMode(int handle, int mode);
 extern int PS2CamSetDeviceConfig(int handle, PS2CAM_DEVICE_CONFIG *cfg);
 
 extern int PS2CamExtractFrame(int handle, char *buffer, int bufsize);
+/** Start an IOP-side capture loop for PS2CamReadLatestFrame.
+ * Do not mix this mode with PS2CamReadPacket or PS2CamExtractFrame on the same handle.
+ */
+extern int PS2CamStartFrameCapture(int handle);
+/** Copy the latest complete frame captured by the IOP loop.
+ * Returns the JPEG size, 0 if no complete frame is available yet, or a negative CAM_ERROR_* value.
+ */
+extern int PS2CamReadLatestFrame(int handle, char *buffer, int bufsize);
+/** Stop the IOP-side capture loop for this handle. */
+extern int PS2CamStopFrameCapture(int handle);
 
 #ifdef __cplusplus
 }
