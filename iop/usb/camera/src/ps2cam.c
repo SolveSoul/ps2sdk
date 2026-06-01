@@ -1384,6 +1384,20 @@ int PS2CamAssembleFrame(int handle, char *buffer, int bufsize)
 					return 0;
 				}
 
+				if(pic_size > 16 &&
+				   buffer[0] == 'i' && buffer[1] == 'p' &&
+				   buffer[2] == 'u' && buffer[3] == 'm' &&
+				   buffer[4] == 0 && buffer[5] == 0 &&
+				   buffer[6] == 0 && buffer[7] == 0)
+				{
+					int payload_size = pic_size - 16;
+
+					buffer[4] = (char)(payload_size & 0xff);
+					buffer[5] = (char)((payload_size >> 8) & 0xff);
+					buffer[6] = (char)((payload_size >> 16) & 0xff);
+					buffer[7] = (char)((payload_size >> 24) & 0xff);
+				}
+
 				return pic_size;
 			}
 			else
