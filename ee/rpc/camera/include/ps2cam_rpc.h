@@ -38,6 +38,10 @@
 #define PS2CAM_RPC_READLATESTFRAME	52
 /** PS2CamStopFrameCapture */
 #define PS2CAM_RPC_STOPFRAMECAPTURE	53
+/** Debug: write one OV519 register */
+#define PS2CAM_RPC_SETREG8		54
+/** Debug: read one OV519 register */
+#define PS2CAM_RPC_GETREG8		55
 
 /* led modes */
 #define PS2CAM_LED_MODE_OFF			0

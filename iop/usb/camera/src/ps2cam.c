@@ -1707,6 +1707,50 @@ int PS2CamSetDeviceConfig(int handle, void *config)
 }
 
 
+int PS2CamDebugSetReg8(int handle, unsigned char reg_id, unsigned char value)
+{
+	CAMERA_DEVICE *cam;
+
+	if(! irx_initialized)
+		return CAM_ERROR_NOTINIT;
+
+	if(handle > MAX_CAM_DEVICE_HANDLE || handle <= 0 || CamHandle[handle-1].status == 0)
+		return CAM_ERROR_BADHANDLE;
+
+	if(CamHandle[handle-1].status == -1)
+		return CAM_ERROR_DISCONNECTED;
+
+	cam = CamHandle[handle-1].cam;
+
+	if(cam			== NULL) return CAM_ERROR_INVALIDDEVICE;
+	if(cam->status	<  2) return CAM_ERROR_DEVNOTREADY;
+
+	return setReg8(cam, reg_id, value);
+}
+
+
+int PS2CamDebugGetReg8(int handle, unsigned char reg_id, unsigned char *value)
+{
+	CAMERA_DEVICE *cam;
+
+	if(! irx_initialized)
+		return CAM_ERROR_NOTINIT;
+
+	if(handle > MAX_CAM_DEVICE_HANDLE || handle <= 0 || CamHandle[handle-1].status == 0)
+		return CAM_ERROR_BADHANDLE;
+
+	if(CamHandle[handle-1].status == -1)
+		return CAM_ERROR_DISCONNECTED;
+
+	cam = CamHandle[handle-1].cam;
+
+	if(cam			== NULL) return CAM_ERROR_INVALIDDEVICE;
+	if(cam->status	<  2) return CAM_ERROR_DEVNOTREADY;
+
+	return getReg8(cam, reg_id, value);
+}
+
+
 void *rpcCommandHandler(u32 command, void *buffer, int size)
 {
 	int*	buf = (int*) buffer;
@@ -1775,6 +1819,18 @@ void *rpcCommandHandler(u32 command, void *buffer, int size)
 		break;
 		case PS2CAM_RPC_SETDEVCONFIG:
 			ret = PS2CamSetDeviceConfig(buf[0], &buf[1]);
+
+		break;
+		case PS2CAM_RPC_SETREG8:
+			ret = PS2CamDebugSetReg8(buf[0], (unsigned char)buf[1], (unsigned char)buf[2]);
+
+		break;
+		case PS2CAM_RPC_GETREG8:
+		{
+			unsigned char value = 0;
+			ret = PS2CamDebugGetReg8(buf[0], (unsigned char)buf[1], &value);
+			buf[1] = value;
+		}
 
 		break;
 		default:
